@@ -3,9 +3,9 @@
 // Harmonic 2 is harmonic 1 shifted up one octave, so one 7-octave CQT covers both.
 export const SR = 44100, HOP = 4096;
 const BPO = 36, OCTAVES = 7, FMIN = 32.70319566257483, BINS = 216;
-const TOP_SR = SR / 2, NFFT = 1024;
+const TOP_SR = SR / 2, NFFT = 1024; export { NFFT };
 
-function fft(re, im) {
+export function fft(re, im) {
   const n = re.length;
   for (let i = 1, j = 0; i < n; i++) {
     let bit = n >> 1;
@@ -27,10 +27,10 @@ const SIN = Float64Array.from({ length: NFFT / 2 }, (_, k) => Math.sin(-2 * Math
 
 // Sparse FFT-domain wavelets for one octave; identical for every octave because
 // sample rate and frequency halve together.
-function buildBasis() {
+export function buildBasis(shift = 0) {
   const r = 2 ** (2 / BPO), alpha = (r - 1) / (r + 1), Q = 1 / alpha, rows = [];
   for (let b = 0; b < BPO; b++) {
-    const f = FMIN * 2 ** (OCTAVES - 1 + b / BPO), len = Q * TOP_SR / f;
+    const f = FMIN * 2 ** (OCTAVES - 1 + (b + shift) / BPO), len = Q * TOP_SR / f;
     const start = Math.floor(-len / 2), n = Math.ceil(Math.floor(len / 2) - start);
     const re = new Float64Array(NFFT), im = new Float64Array(NFFT), pad = (NFFT - n) >> 1;
     let sum = 0;
@@ -47,7 +47,7 @@ function buildBasis() {
     let c = 0, k = 0;
     while ((c += sorted[k] / total) < 0.01) k++;
     const idx = []; for (let i = 0; i < m; i++) if (mag[i] >= sorted[k]) idx.push(i);
-    rows.push({ idx: Int32Array.from(idx), re: Float64Array.from(idx, (i) => re[i]), im: Float64Array.from(idx, (i) => im[i]) });
+    rows.push({ idx: Int32Array.from(idx), re: Float64Array.from(idx, (i) => re[i]), im: Float64Array.from(idx, (i) => im[i]), len });
   }
   return rows;
 }
@@ -64,7 +64,7 @@ const HALFBAND = (() => {
   }
   return h.map((v) => v / s * Math.SQRT2); // sqrt(2): librosa resample(scale=True)
 })();
-function decimate(x) {
+export function decimate(x) {
   const n = Math.ceil(x.length / 2), c = (TAPS - 1) / 2, y = new Float32Array(n);
   const pad = new Float32Array(x.length + 2 * c + 2); pad.set(x, c); // zero-padded edges
   const m = (c + 1) / 2, h = new Float64Array(m), mid = HALFBAND[c];

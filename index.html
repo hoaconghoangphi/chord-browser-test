@@ -1,55 +1,43 @@
-<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Thử phân tích hợp âm</title>
-<style>body{font:16px system-ui;max-width:40rem;margin:2rem auto;padding:0 1rem}pre{white-space:pre-wrap}</style>
-<h1>Thử phân tích hợp âm trên máy này</h1><p><button id="b">Kiểm tra tốc độ máy</button></p><p>Hoặc chọn bài trong máy: <input type="file" id="f"></p><p id="s">Bản 6. Bấm nút hoặc chọn một bài. Mọi thứ chạy trên máy này, không gửi gì đi. Xong thì chụp màn hình phần số đo.</p><pre id="m"></pre><pre id="o"></pre>
+<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Thử phân tích hợp âm: Music X Lab</title>
+<style>body{font:16px system-ui;max-width:40rem;margin:2rem auto;padding:0 1rem}pre{white-space:pre-wrap}#m{font-size:15px}</style>
+<h1>Thử Music X Lab trên máy này</h1><p>Bản 7. Chọn một bài hát, trang sẽ đo 3 lần (1, 2 và 4 luồng). Mọi thứ chạy trên máy này, không gửi gì đi. Giữ màn hình sáng, xong thì chụp màn hình phần số đo.</p>
+<p><input type="file" id="f"></p><p id="s">Sẵn sàng.</p><pre id="m"></pre><pre id="o"></pre><p><a href="./crema.html">Trang thử Crema</a></p>
 <script type="module">
-import { benchCqt, benchLoops, benchFps } from "./bench.mjs";
+// One net, spread over 1, 2 and 4 plain workers. Progress is kept in localStorage: if the browser kills the page, the next visit shows where it stopped.
+const $ = (i) => document.getElementById(i), s = $("s"), m = $("m"), o = $("o"), sec = (v) => (v / 1000).toFixed(1), KEY = "mxl-run";
 let hidden = false; document.addEventListener("visibilitychange", () => { if (document.hidden) hidden = true; });
-const w = new Worker("./worker.mjs", { type: "module" }), s = document.getElementById("s"), o = document.getElementById("o");
-window.analyze = async (buf) => {
-  const t0 = performance.now(), a = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(buf);
-  const y = new Float32Array(a.length); let max = 0;
-  for (let c = 0; c < a.numberOfChannels; c++) { const d = a.getChannelData(c); for (let i = 0; i < y.length; i++) y[i] += d[i] / a.numberOfChannels; }
-  for (const v of y) max = Math.max(max, Math.abs(v));
-  if (max) for (let i = 0; i < y.length; i++) y[i] /= max;
-  const dec = performance.now() - t0;
-  const r = await new Promise((ok) => { w.onmessage = (e) => ok(e.data); w.postMessage(y, [y.buffer]); });
-  return { ...r, decode: dec, total: performance.now() - t0, duration: a.duration };
-};
-const sec = (v) => (v / 1000).toFixed(1), m = document.getElementById("m");
-const report = (x) => {
-  const line = x.bench ? `Máy: JS ${x.mainLoops.js.at(-1)} · WASM ${x.mainLoops.wasm.at(-1)} · âm thanh ${x.workerCqt.at(-1)} · model ${x.workerNn.at(-1)} ms · ${x.fps} fps · https ${isSecureContext}`
-    : x.total ? `Bài ${x.duration.toFixed(0)}s: tổng ${sec(x.total)}s = đọc ${sec(x.decode)} + nạp ${sec(x.load)} + âm thanh ${sec(x.cqt)} + model ${sec(x.nn)}` : x.error ? `Lỗi: ${x.error}` : null;
-  if (line) m.textContent += line + "\n";
-};
-async function run(get, sample) {
-  s.textContent = "Đang phân tích… giữ màn hình sáng."; o.textContent = "";
+const keep = (v) => { try { v ? localStorage.setItem(KEY, v) : localStorage.removeItem(KEY); } catch {} };
+const add = (t) => { m.textContent += t + "\n"; };
+try { const v = localStorage.getItem(KEY); if (v) add("Lần trước trang bị dừng giữa chừng:\n" + v + "\n"); } catch {}
+async function once(pcm, workers) {
+  const all = [], ports = [];
   try {
-    const r = await analyze(await get()); if (r.error) throw r.error;
-    let match = null;
-    if (sample) {
-      const ref = (await (await fetch("./out/7.ref.json")).json()).timeline, at = (l, t) => l.findLast((x) => x.time <= t)?.chord;
-      let k = 0, n = 0; for (let t = 0.02; t < r.duration; t += 0.0465, n++) if (at(ref, t) === at(r.timeline, t)) k++;
-      match = 100 * k / n;
-    }
-    s.textContent = `Xong trong ${(r.total / 1000).toFixed(1)} giây (bài ${r.duration.toFixed(0)} giây)` + (match === null ? "" : `, khớp bản Python ${match.toFixed(2)}%`);
-    o.textContent = r.timeline.map((x) => `${x.time.toFixed(1)}s  ${x.chord}`).join("\n");
-    const { timeline, ...times } = r; report({ sample, match, segments: timeline.length, ...times });
-  } catch (e) { s.textContent = "Lỗi: " + e; report({ sample, error: String(e) }); }
+    return await new Promise((ok, no) => {
+      const make = () => { const w = new Worker("./mxl_pool.mjs", { type: "module" }); w.onerror = (e) => no(Error(e.message || "worker không chạy được")); all.push(w); return w; };
+      for (let i = 0; i < workers; i++) { const c = new MessageChannel(); make().postMessage({ child: c.port1, nets: ["0"] }, [c.port1]); ports.push(c.port2); }
+      const w = make(), y = pcm.slice(); w.onmessage = (e) => e.data.error ? no(Error(e.data.error)) : ok(e.data); w.postMessage({ pcm: y, ports }, [y.buffer, ...ports]);
+    });
+  } finally { all.forEach((w) => w.terminate()); }
 }
-document.getElementById("b").onclick = async () => {
-  s.textContent = "Đang kiểm tra tốc độ máy…"; await new Promise((r) => setTimeout(r, 100));
-  const fps = await benchFps(), mainLoops = benchLoops(), mainCqt = benchCqt(3);
-  const b = await new Promise((ok) => { w.onmessage = (e) => ok(e.data); w.postMessage("bench"); });
-  await report({ bench: true, v: 5, fps, mainLoops, mainCqt, ...b });
-  s.textContent = "Kiểm tra xong. Giờ chọn một bài hát.";
+window.measure = async (buf) => {
+  m.textContent = o.textContent = ""; hidden = false; const out = [];
+  try {
+    s.textContent = "Đang đọc bài…"; keep("đang đọc bài");
+    const t0 = performance.now(), a = await new OfflineAudioContext(1, 1, 22050).decodeAudioData(buf), y = new Float32Array(a.length);
+    for (let c = 0; c < a.numberOfChannels; c++) { const d = a.getChannelData(c); for (let i = 0; i < y.length; i++) y[i] += d[i] / a.numberOfChannels; }
+    add(`Bài ${a.duration.toFixed(0)}s · đọc ${sec(performance.now() - t0)}s · ${navigator.hardwareConcurrency} nhân · https ${isSecureContext}`);
+    let first;
+    for (const n of [1, 2, 4]) {
+      s.textContent = `Đang đo với ${n} luồng… giữ màn hình sáng.`; keep(m.textContent + `đang đo với ${n} luồng`);
+      const t = performance.now(), r = await once(y, n), total = performance.now() - t, key = JSON.stringify(r.timeline); first ??= key;
+      out.push({ workers: n, total, ...r, same: key === first });
+      add(`${n} luồng: ${sec(total)}s = nạp ${sec(r.load)} + âm thanh ${sec(r.tFeat)} + model ${sec(r.tNet)} + ghép ${sec(r.tDec)}${key === first ? "" : " · KẾT QUẢ KHÁC"}`);
+      o.textContent = r.timeline.map((x) => `${x.time.toFixed(1)}s  ${x.chord}`).join("\n");
+    }
+    add(`${out[0].timeline.length} đoạn hợp âm · lệch dây ${out[0].tune.toFixed(2)}${hidden ? " · MÀN HÌNH ĐÃ BỊ ẨN, nên đo lại" : ""}`); s.textContent = "Xong. Chụp màn hình phần dưới.";
+  } catch (e) { s.textContent = "Lỗi."; add("Lỗi: " + e); out.error = String(e); }
+  keep(null); return out;
 };
-const input = document.getElementById("f");
-input.onclick = () => { input.value = ""; report({ picker: "opened" }); };
-input.oncancel = () => report({ picker: "cancelled" });
-input.onchange = () => {
-  const file = input.files[0]; if (!file) return;
-  report({ picker: "chosen", ext: file.name.split(".").pop(), type: file.type, size: file.size });
-  run(() => file.arrayBuffer(), false);
-};
-report({ opened: true });
-</script>
+const input = $("f"); input.onclick = () => { input.value = ""; };
+input.onchange = async () => { const f = input.files[0]; if (!f) return; input.disabled = true; try { await measure(await f.arrayBuffer()); } catch (e) { s.textContent = "Lỗi: " + e; } input.disabled = false; };
+</script></html>
