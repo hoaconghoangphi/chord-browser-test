@@ -1,0 +1,12 @@
+<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Đo tìm nhịp</title>
+<style>body{font:18px/1.5 system-ui;margin:24px 16px;color:#141416;background:#fff}button{font:inherit;min-height:48px;padding:0 16px;margin:6px 6px 6px 0}pre{white-space:pre-wrap;font-size:15px}</style>
+<h1>Đo tìm nhịp trên điện thoại</h1><p>Chọn một bài khoảng 4–5 phút rồi bấm đo. Bài hát không rời khỏi máy.</p><input type="file" id="f" aria-label="Chọn bài hát"><p><button id="w2">Đo với 2 luồng</button><button id="w1">Đo với 1 luồng</button></p><pre id="o" role="status"></pre>
+<script type="module">
+import { analyse } from "./bench.mjs"; const $ = (i) => document.getElementById(i), say = (x) => ($("o").textContent += x + "\n");
+const died = localStorage.getItem("beat-run"); if (died) { say(`Lần trước trang bị đóng khi đang đo: ${died}`); localStorage.removeItem("beat-run"); }
+for (const n of [1, 2]) $("w" + n).onclick = async () => {
+  const f = $("f").files[0]; if (!f) return say("Hãy chọn bài trước."); $("w1").disabled = $("w2").disabled = true; say(`${n} luồng: đang chạy…`); localStorage.setItem("beat-run", n + " luồng");
+  try { const r = await analyse(await f.arrayBuffer(), { workers: n, assets: "./assets/" }), d = r.beats.slice(1).map((b, i) => b.time - r.beats[i].time).sort((a, b) => a - b); say(`Bài ${r.seconds.toFixed(0)} giây: tổng ${r.time.total} s (mở file ${r.time.decode}, phổ ${r.time.mel}, tải model ${r.time.load}, model ${r.time.net}, dò nhịp ${r.time.grid})\n${r.meter}/4, ${(60 / d[d.length >> 1]).toFixed(1)} BPM, ${r.beats.filter((b) => !b.pos).length} ô nhịp\n`); } catch (e) { say("Lỗi: " + (e?.message ?? e)); }
+  localStorage.removeItem("beat-run"); $("w1").disabled = $("w2").disabled = false;
+};
+</script></html>
