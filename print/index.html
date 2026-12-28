@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, viewport-fit=cover" />
+<meta name="robots" content="noindex" />
+<title>Print trial</title>
+<link rel="manifest" href="manifest.webmanifest" />
+<link rel="apple-touch-icon" href="icon-192.png" />
+<style>
+  body { margin: 0; background: #020617; color: #f1f5f9; font: 17px/1.5 Arial, sans-serif; }
+  main { padding: max(16px, env(safe-area-inset-top)) 16px 40px; max-width: 640px; margin: auto; }
+  button { display: block; width: 100%; min-height: 52px; margin: 12px 0; border: 0; border-radius: 26px; background: #4f46e5; color: #fff; font: 600 17px Arial; }
+  #log { white-space: pre-wrap; font-size: 14px; color: #cbd5e1; }
+  .page { width: 210mm; height: 296.5mm; overflow: hidden; background: #fff; color: #000; }
+  .page svg { display: block; width: 100%; height: 100%; }
+  #paper { zoom: 0.4; }
+  .page + .page { margin-top: 20px; }
+  @page { size: A4; margin: 0; }
+  @media print {
+    main { display: none; }
+    html, body { background: #fff; }
+    #paper { zoom: 1; }
+    .page + .page { margin: 0; }
+    .page { break-inside: avoid; }
+    .page:not(:last-child) { break-after: page; }
+  }
+</style>
+<main>
+  <h1 style="font-size: 22px">Thử in</h1>
+  <p id="where"></p>
+  <button id="print">1. In bằng trình duyệt</button>
+  <button id="share">2. Tạo PDF và chia sẻ</button>
+  <button id="open">3. Tạo PDF và tải về</button>
+  <p id="log"></p>
+</main>
+<div id="paper"></div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const log = (text) => ($("log").textContent += text + "\n");
+  const isApp = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+  $("where").textContent = `Đang chạy: ${isApp ? "app trên Màn hình chính" : "tab trình duyệt"}`;
+  addEventListener("beforeprint", () => log("beforeprint"));
+  addEventListener("afterprint", () => log("afterprint"));
+  addEventListener("error", (event) => log(`Lỗi: ${event.message}`));
+
+  // Millimetres. The frame is 10 mm from every edge: a missing side shows what the printer or browser cuts off.
+  const chords = ["C", "G/B", "Am7", "F", "Dm7", "G7", "E♭maj7", "F♯m7♭5"];
+  function drawPage(number, count) {
+    let body = `<rect x="10" y="10" width="190" height="277" fill="none" stroke="#000" stroke-width="0.3"/>
+      <text x="105" y="24" font-size="7" font-weight="700" text-anchor="middle">Bản thử in: Ừ, chữ Việt có dấu</text>
+      <text x="105" y="282" font-size="3.5" text-anchor="middle">Trang ${number}/${count}</text>`;
+    for (let line = 0; line < 10; line++) {
+      const y = 42 + line * 24;
+      for (let i = 0; i < 5; i++) body += `<path d="M18 ${y + i * 2}H192" stroke="#000" stroke-width="0.15"/>`;
+      for (let bar = 0; bar <= 4; bar++) body += `<path d="M${18 + bar * 43.5} ${y}v8" stroke="#000" stroke-width="0.25"/>`;
+      for (let bar = 0; bar < 4; bar++) {
+        body += `<text x="${21 + bar * 43.5}" y="${y - 3}" font-size="5" font-weight="700">${chords[(line * 4 + bar) % 8]}</text>`;
+        for (let beat = 0; beat < 4; beat++) body += `<path d="M${22 + bar * 43.5 + beat * 10} ${y + 6}l3 -4h1.2l-3 4z"/>`;
+      }
+    }
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 210 296.5" font-family="Arial, sans-serif">${body}</svg>`;
+  }
+  const pages = [1, 2].map((number) => drawPage(number, 2));
+  $("paper").innerHTML = pages.map((svg) => `<div class="page">${svg}</div>`).join("");
+
+  /** The way out without a print dialog: every page as a picture (200 dpi) in a PDF written by hand. */
+  async function makePdf() {
+    const parts = [], offsets = [];
+    let length = 0;
+    const add = (part) => { const bytes = typeof part === "string" ? new TextEncoder().encode(part) : part; parts.push(bytes); length += bytes.length; };
+    const object = (id, head, stream) => {
+      offsets[id] = length;
+      add(`${id} 0 obj\n${head}\n`);
+      if (stream) { add("stream\n"); add(stream); add("\nendstream\n"); }
+      add("endobj\n");
+    };
+    add("%PDF-1.4\n");
+    object(1, "<< /Type /Catalog /Pages 2 0 R >>");
+    object(2, `<< /Type /Pages /Count ${pages.length} /Kids [${pages.map((_, i) => `${3 + i * 3} 0 R`).join(" ")}] >>`);
+    for (const [i, svg] of pages.entries()) {
+      const image = new Image();
+      image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg.replace("<svg ", '<svg width="1654" height="2335" '));
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      [canvas.width, canvas.height] = [1654, 2335];
+      const context = canvas.getContext("2d");
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, 1654, 2335);
+      context.drawImage(image, 0, 0, 1654, 2335);
+      const blob = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.9));
+      const jpeg = new Uint8Array(await blob.arrayBuffer());
+      const content = new TextEncoder().encode("q 595.28 0 0 840.47 0 1.42 cm /P Do Q");
+      const id = 3 + i * 3;
+      object(id, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /P ${id + 2} 0 R >> >> /Contents ${id + 1} 0 R >>`);
+      object(id + 1, `<< /Length ${content.length} >>`, content);
+      object(id + 2, `<< /Type /XObject /Subtype /Image /Width 1654 /Height 2335 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>`, jpeg);
+    }
+    const start = length;
+    add(`xref\n0 ${offsets.length}\n0000000000 65535 f \n${offsets.slice(1).map((at) => `${String(at).padStart(10, "0")} 00000 n \n`).join("")}`);
+    add(`trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${start}\n%%EOF\n`);
+    return new File(parts, "print-trial.pdf", { type: "application/pdf" });
+  }
+  // Made beforehand: sharing must follow the tap at once.
+  const pdf = makePdf();
+  pdf.then((file) => log(`PDF: ${Math.round(file.size / 1024)} KB`), (error) => log(`PDF: ${error}`));
+
+  $("print").onclick = () => {
+    log("print()");
+    try { print(); } catch (error) { log(String(error)); }
+  };
+  $("share").onclick = async () => {
+    const files = [await pdf];
+    if (!navigator.canShare?.({ files })) return log("Trình duyệt không chia sẻ được file ở đây.");
+    navigator.share({ files }).then(() => log("Đã chia sẻ"), (error) => log(`${error.name}: ${error.message}`));
+  };
+  $("open").onclick = async () => {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(await pdf);
+    link.download = "print-trial.pdf";
+    link.click();
+    log("Đã bấm tải về");
+  };
+</script>
+</html>
